@@ -7,6 +7,24 @@
 <div class="box"><div id="planBox" class="planBox"></div><div class="tabs"><button class="tab active" type="button" data-tab="login">Connexion</button><button class="tab" type="button" data-tab="register">Créer un compte</button></div>
 <form class="form active" id="loginForm"><label for="loginEmail">Email</label><input type="email" id="loginEmail" placeholder="vous@email.fr" required><label for="loginPassword">Mot de passe</label><div class="passwordWrap"><input type="password" id="loginPassword" placeholder="Votre mot de passe" required><button class="passwordToggle" type="button" data-password-toggle="loginPassword" aria-label="Afficher le mot de passe" title="Afficher le mot de passe">👁</button></div><div style="height:18px"></div><button class="btn primary" type="submit" id="loginSubmitBtn">Me connecter</button><p class="hint"><a href="#" id="resetPasswordLink">Mot de passe oublié ?</a></p></form>
 <form class="form" id="registerForm"><label for="registerEmail">Email</label><input type="email" id="registerEmail" placeholder="vous@email.fr" required><label for="registerPassword">Créer un mot de passe</label><div class="passwordWrap"><input type="password" id="registerPassword" placeholder="8 caractères minimum" required><button class="passwordToggle" type="button" data-password-toggle="registerPassword" aria-label="Afficher le mot de passe" title="Afficher le mot de passe">👁</button></div><label for="companyName">Nom de l’entreprise</label><input type="text" id="companyName" placeholder="Ex : SARL Exemple"><div style="height:18px"></div><button class="btn primary" type="submit" id="registerSubmitBtn">Créer mon espace</button><p class="hint">Votre accès sera relié à votre formule active.</p></form><div class="msg" id="msg"></div></div></div></main><footer><div class="wrap">© Axe Compta IA — Assistant de préparation de clôture comptable.</div></footer>
+<script>
+(()=>{try{
+const p=new URLSearchParams(location.search), key='axecompta_marketing_device';
+let deviceId=localStorage.getItem(key);const activation=p.get('internalDevice');
+if(activation && /^[a-zA-Z0-9_-]{20,100}$/.test(activation)) {deviceId=activation;localStorage.setItem(key,deviceId);p.delete('internalDevice');history.replaceState(null,'',location.pathname+(p.size?'?'+p:'')+location.hash);}
+if(!deviceId){deviceId='dev_'+Array.from(crypto.getRandomValues(new Uint8Array(20)),b=>b.toString(16).padStart(2,'0')).join('');localStorage.setItem(key,deviceId);}
+let host='';try{host=new URL(document.referrer).hostname;}catch(e){}
+let old={};try{old=JSON.parse(sessionStorage.getItem('axecompta_attribution')||'{}');}catch(e){}
+const inferred=/(^|\.)instagram\.com$/.test(host)?'instagram':/(^|\.)google\.[a-z.]+$/.test(host)?'google':host&&host!==location.hostname?'referral':'';
+const source=(p.get('src')||p.get('utm_source')||inferred||old.source||'direct').toLowerCase();
+const campaign=p.get('camp')||p.get('utm_campaign')||((p.get('src')||p.get('utm_source')||inferred)?source:old.campaign)||source;
+const attribution={source,campaign,deviceId};sessionStorage.setItem('axecompta_attribution',JSON.stringify(attribution));
+window.axeMarketing={attribution,send:async(event,token)=>{try{const r=await fetch('https://europe-west9-axe-compta.cloudfunctions.net/marketingTrack',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify({event,...attribution}),keepalive:true});return r.ok;}catch(e){return false;}}};
+const page=location.pathname.split('/').pop();const event=page==='demo.html'?'demo_view':page==='assistant-cloture-comptable.html'?'landing_view':null;
+if(event){const k='axecompta_visit_'+event+'_'+source+'_'+campaign;if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,'1');window.axeMarketing.send(event).then(ok=>{if(!ok)sessionStorage.removeItem(k);});}}
+document.addEventListener('click',e=>{const a=e.target.closest('a,button');if(!a)return;const h=a.getAttribute('href')||'';if(a.id==='demoBtn'||h==='#demo')window.axeMarketing.send('test_click');else if(h.includes('connexion.html'))window.axeMarketing.send('login_click');else if(h==='#tarifs')window.axeMarketing.send('tariff_click');});
+}catch(e){console.warn('Marketing indisponible',e);}})();
+</script>
 <script type="module">
   
 import { auth, db } from "./firebase-config.js";
@@ -245,6 +263,7 @@ async function afterAuth(user){
       return;
     }
     await ensureUserDoc(user);
+    if(window.axeMarketing){try{await window.axeMarketing.send("signup",await user.getIdToken());}catch(e){console.warn("Marketing",e);}}
 
     // Un email préautorisé dans /pilots active ici sa période pilote de 30 jours.
     // Les parcours commerciaux explicites (Expert/Cabinet/Solo) restent prioritaires.
