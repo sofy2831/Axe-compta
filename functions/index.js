@@ -241,6 +241,22 @@ async function findUserBySubscription(subscriptionId) {
             await userRef.set(updateData, { merge: true });
           }
 
+          if(session.payment_status === "paid") {
+            const marker=db.collection("marketingPayments").doc(session.id);
+            const acquisition=db.collection("marketingAcquisitions").doc(uid);
+            const client=db.collection("marketingPaidClients").doc(uid);
+            await db.runTransaction(async tx=>{
+              const [m,a,c]=await Promise.all([tx.get(marker),tx.get(acquisition),tx.get(client)]);
+              if(m.exists)return;
+              const {source="unknown",campaign="unknown",internal=false}=a.data()||{};
+              const ref=db.collection("marketingStats").doc(`${internal?"internal__":""}${source}__${campaign}`.slice(0,220));
+              const field={solo:"soloSales",expert:"expertSales",cabinet:"cabinetSales","extra-collab":"extraSales"}[plan];
+              if(!field)return;
+              const first=!c.exists && plan!=="extra-collab";
+              tx.set(marker,{uid,plan});if(first)tx.set(client,{plan});
+              tx.set(ref,{source,campaign,internal,[field]:admin.firestore.FieldValue.increment(1),...(first?{paidClients:admin.firestore.FieldValue.increment(1)}:{}),lastActivity:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+            });
+          }
           break;
         }
 
@@ -3005,7 +3021,7 @@ exports.marketingTrack = onRequest(async (req, res) => {
 
   try {
     const event = String(req.body?.event || "").trim();
-    if (!["demo_view", "test_click", "login_click", "assistant_home_click"].includes(event)) {
+    if (!["demo_view", "test_click", "login_click", "assistant_home_click", "landing_view", "tariff_click", "signup"].includes(event)) {
       return res.status(400).json({ error: "Événement invalide." });
     }
 
@@ -3016,7 +3032,19 @@ exports.marketingTrack = onRequest(async (req, res) => {
     const docId = `${isInternal ? "internal__" : ""}${source}__${campaign}`.slice(0, 220);
     const ref = admin.firestore().collection("marketingStats").doc(docId);
 
+    if(event === "signup") {
+      const match=String(req.headers.authorization||"").match(/^Bearer\s+(.+)$/i);
+      if(!match)return res.status(401).json({error:"Authentification requise"});
+      const decoded=await admin.auth().verifyIdToken(match[1]);
+      const account=await admin.auth().getUser(decoded.uid);
+      if(Date.now()-Date.parse(account.metadata.creationTime)>3600000)return res.json({ok:true});
+      const db=admin.firestore(), marker=db.collection("marketingAcquisitions").doc(decoded.uid);
+      await db.runTransaction(async tx=>{if((await tx.get(marker)).exists)return;tx.set(marker,{source,campaign,internal:isInternal});tx.set(ref,{source,campaign,internal:isInternal,signups:admin.firestore.FieldValue.increment(1),lastActivity:admin.firestore.FieldValue.serverTimestamp()},{merge:true});});
+      return res.json({ok:true});
+    }
     const increments = {
+      landing_view: { landingViews: admin.firestore.FieldValue.increment(1) },
+      tariff_click: { tariffClicks: admin.firestore.FieldValue.increment(1) },
       demo_view: { demoViews: admin.firestore.FieldValue.increment(1) },
       test_click: { testClicks: admin.firestore.FieldValue.increment(1) },
       login_click: { loginClicks: admin.firestore.FieldValue.increment(1) },
@@ -3072,6 +3100,14 @@ exports.marketingStats = onRequest(async (req, res) => {
         campaign: d.campaign || "direct",
         internal: d.internal === true,
         homeClicks: Number(d.homeClicks || 0),
+        landingViews: Number(d.landingViews || 0),
+        tariffClicks: Number(d.tariffClicks || 0),
+        signups: Number(d.signups || 0),
+        paidClients: Number(d.paidClients || 0),
+        soloSales: Number(d.soloSales || 0),
+        expertSales: Number(d.expertSales || 0),
+        cabinetSales: Number(d.cabinetSales || 0),
+        extraSales: Number(d.extraSales || 0),
         demoViews: Number(d.demoViews || 0),
         testClicks: Number(d.testClicks || 0),
         loginClicks: Number(d.loginClicks || 0),
